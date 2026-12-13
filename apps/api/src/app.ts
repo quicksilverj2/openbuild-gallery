@@ -3,6 +3,9 @@ import cors from '@fastify/cors';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from './db';
+import { registerShortlinkRoutes } from './shortlink';
+import { registerVoucherRoutes } from './voucher';
+import { registerPasteRoutes } from './paste';
 
 /**
  * OpenBuild Gallery API — the seed product is a "Poll" clone.
@@ -195,6 +198,10 @@ export function buildApp(): FastifyInstance {
       return reply.code(409).send({ error: 'already_voted' });
     }
   });
+
+  registerShortlinkRoutes(app);
+  registerVoucherRoutes(app);
+  registerPasteRoutes(app);
 
   // Uniform 400 for validation failures so the probe never sees a spurious 500.
   app.setErrorHandler((err, req, reply) => {

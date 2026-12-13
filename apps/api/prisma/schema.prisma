@@ -66,3 +66,50 @@ model Vote {
   @@unique([pollId, idempotencyKey])
   @@index([pollId])
 }
+
+model ShortLink {
+  id        String   @id @default(cuid())
+  // The public handle. Unique by construction, so two writers can never both
+  // own the same code — that unique index IS the concurrency answer.
+  code      String   @unique
+  url       String
+  // Optional vanity handle. Nullable: most links have none. Unique, so a
+  // claimed alias is claimed exactly once.
+  alias     String?  @unique
+  createdAt DateTime @default(now())
+
+  // Dedupe identical URLs: the same URL always resolves to the same code,
+  // even when 20 requests arrive at once.
+  @@unique([url])
+}
+
+model Voucher {
+  id          String       @id @default(cuid())
+  code        String       @unique
+  createdAt   DateTime     @default(now())
+  redemptions Redemption[]
+}
+
+model Redemption {
+  id        String   @id @default(cuid())
+  voucherId String
+  userId    String
+  createdAt DateTime @default(now())
+  voucher   Voucher  @relation(fields: [voucherId], references: [id], onDelete: Cascade)
+
+  // Exactly-once: the same user redeeming the same voucher cannot insert twice.
+  @@unique([voucherId, userId])
+  @@index([voucherId])
+}
+
+model Paste {
+  id           String   @id @default(cuid())
+  code         String   @unique
+  content      String
+  viewsAllowed Int      @default(1)
+  viewsUsed    Int      @default(0)
+  expiresAt    DateTime
+  createdAt    DateTime @default(now())
+
+  @@index([expiresAt])
+}
