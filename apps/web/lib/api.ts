@@ -14,6 +14,10 @@ export type Clone = {
   title: string;
   summary: string;
   demoPath: string;
+  // Who shipped it. Optional: rows seeded before this field exist without it.
+  createdBy?: string | null;
+  createdByRole?: string | null;
+  createdAt?: string;
 };
 
 export type PollOption = { id: string; text: string; votes?: number };
