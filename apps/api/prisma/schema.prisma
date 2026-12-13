@@ -66,3 +66,14 @@ model Vote {
   @@unique([pollId, idempotencyKey])
   @@index([pollId])
 }
+
+model RateWindow {
+  key         String
+  windowStart DateTime
+  count       Int      @default(0)
+
+  // The composite key IS the window identity: same key + same window start
+  // means the same counter row, which is what makes the upsert atomic.
+  @@id([key, windowStart])
+  @@index([windowStart])
+}
