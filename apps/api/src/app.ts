@@ -46,6 +46,29 @@ const voteBody = z.object({
   idempotencyKey: z.string().min(1),
 });
 
+const createPasteBody = z
+  .object({
+    content: z.string().min(1).max(65536),
+    viewsAllowed: z.number().int().min(1).max(1000).optional(),
+    views_allowed: z.number().int().min(1).max(1000).optional(),
+    ttlSeconds: z.number().int().min(1).max(604800).optional(),
+    ttl_seconds: z.number().int().min(1).max(604800).optional(),
+  })
+  .transform((v) => ({
+    content: v.content,
+    viewsAllowed: v.viewsAllowed ?? v.views_allowed ?? 1,
+    ttlSeconds: v.ttlSeconds ?? v.ttl_seconds,
+  }));
+
+type PasteRow = {
+  id: string;
+  content: string;
+  viewsAllowed: number;
+  viewsRemaining: number;
+  expiresAt: Date | null;
+  createdAt: Date;
+};
+
 export function buildApp(): FastifyInstance {
   const app = Fastify({
     // Structured JSON logs with a per-request correlation id — the observability
@@ -77,10 +100,11 @@ export function buildApp(): FastifyInstance {
 
   // Minimal Prometheus-style metrics: enough for the observability bounty to build on.
   app.get('/metrics', async (_req, reply) => {
-    const [clones, polls, votes] = await Promise.all([
+    const [clones, polls, votes, pastes] = await Promise.all([
       prisma.clone.count(),
       prisma.poll.count(),
       prisma.vote.count(),
+      prisma.paste.count(),
     ]);
     reply.header('content-type', 'text/plain; version=0.0.4');
     return [
@@ -93,6 +117,9 @@ export function buildApp(): FastifyInstance {
       '# HELP openbuild_votes_total Number of votes recorded.',
       '# TYPE openbuild_votes_total counter',
       `openbuild_votes_total ${votes}`,
+      '# HELP openbuild_pastes_total Number of pastes created.',
+      '# TYPE openbuild_pastes_total counter',
+      `openbuild_pastes_total ${pastes}`,
       '',
     ].join('\n');
   });
@@ -194,6 +221,94 @@ export function buildApp(): FastifyInstance {
       );
       return reply.code(409).send({ error: 'already_voted' });
     }
+  });
+
+  app.post('/clones/:slug/pastes', async (req, reply) => {
+    const { slug } = z.object({ slug: z.string() }).parse(req.params);
+    const body = createPasteBody.parse(req.body);
+    const clone = await prisma.clone.findUnique({ where: { slug } });
+    if (!clone) return reply.code(404).send({ error: 'clone_not_found' });
+
+    const expiresAt =
+      body.ttlSeconds !== undefined ? new Date(Date.now() + body.ttlSeconds * 1000) : null;
+
+    const paste = await prisma.paste.create({
+      data: {
+        cloneSlug: slug,
+        content: body.content,
+        viewsAllowed: body.viewsAllowed,
+        viewsRemaining: body.viewsAllowed,
+        expiresAt,
+      },
+    });
+
+    req.log.info(
+      {
+        event: 'paste.created',
+        pasteId: paste.id,
+        cloneSlug: slug,
+        viewsAllowed: paste.viewsAllowed,
+        expiresAt: paste.expiresAt,
+      },
+      'paste created',
+    );
+
+    return reply.code(201).send({
+      id: paste.id,
+      viewsAllowed: paste.viewsAllowed,
+      viewsRemaining: paste.viewsRemaining,
+      expiresAt: paste.expiresAt,
+      createdAt: paste.createdAt,
+    });
+  });
+
+  // View-once / view-limited paste read gate.
+  // A single atomic UPDATE ... WHERE viewsRemaining > 0 AND not expired RETURNING *
+  // relies on Postgres row-level locking so concurrent reads can never overserve.
+  app.get('/pastes/:id', async (req, reply) => {
+    const { id } = z.object({ id: z.string().min(1) }).parse(req.params);
+
+    const rows = await prisma.$queryRaw<PasteRow[]>`
+      UPDATE "Paste"
+      SET "viewsRemaining" = "viewsRemaining" - 1
+      WHERE "id" = ${id}
+        AND "viewsRemaining" > 0
+        AND ("expiresAt" IS NULL OR "expiresAt" > NOW())
+      RETURNING "id", "content", "viewsAllowed", "viewsRemaining", "expiresAt", "createdAt"
+    `;
+
+    const paste = rows[0];
+    if (paste) {
+      req.log.info(
+        { event: 'paste.read', pasteId: paste.id, viewsRemaining: paste.viewsRemaining },
+        'paste read',
+      );
+      return reply.code(200).send({
+        id: paste.id,
+        content: paste.content,
+        viewsAllowed: paste.viewsAllowed,
+        viewsRemaining: paste.viewsRemaining,
+        expiresAt: paste.expiresAt,
+        createdAt: paste.createdAt,
+      });
+    }
+
+    const existing = await prisma.paste.findUnique({
+      where: { id },
+      select: { id: true, viewsRemaining: true, expiresAt: true },
+    });
+
+    if (!existing) {
+      req.log.info({ event: 'paste.not_found', pasteId: id }, 'paste not found');
+      return reply.code(404).send({ error: 'paste_not_found' });
+    }
+
+    const expired = existing.expiresAt !== null && existing.expiresAt.getTime() <= Date.now();
+    req.log.info(
+      { event: 'paste.gone', pasteId: id, reason: expired ? 'expired' : 'exhausted' },
+      'paste no longer available',
+    );
+    return reply.code(410).send({ error: expired ? 'paste_expired' : 'paste_exhausted' });
   });
 
   // Uniform 400 for validation failures so the probe never sees a spurious 500.
