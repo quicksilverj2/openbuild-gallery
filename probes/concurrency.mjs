@@ -118,11 +118,39 @@ async function scenarioDistinctVoters() {
   else fail(`expected tally total ${N}, got ${json.tally.total}`);
 }
 
+async function scenarioPasteViewOnce() {
+  const created = await jpost('/clones/paste/pastes', {
+    content: `secret-${RUN}`,
+    viewsAllowed: 1,
+    ttlSeconds: 60,
+  });
+  if (created.status !== 201) {
+    fail(`could not create paste (status ${created.status})`);
+    return;
+  }
+  const pasteId = created.json.id;
+  const PASTE_BURST = 20;
+  const results = await Promise.all(
+    Array.from({ length: PASTE_BURST }, () => jget(`/pastes/${pasteId}`)),
+  );
+  const statuses = results.map((r) => r.status);
+  const d = dist(statuses);
+  console.log(`\n[paste view-once × ${PASTE_BURST}] status distribution: ${JSON.stringify(d)}`);
+  if (statuses.some((s) => s >= 500)) fail('server returned a 5xx under paste burst');
+  else ok('no 5xx');
+  if (d[200] === 1) ok('exactly one read served (200)');
+  else fail(`expected exactly one 200, got ${d[200] ?? 0}`);
+  const gone = (d[404] ?? 0) + (d[410] ?? 0);
+  if (gone === PASTE_BURST - 1) ok(`remaining ${gone} reads rejected with 404/410`);
+  else fail(`expected ${PASTE_BURST - 1} rejections (404/410), got ${gone}`);
+}
+
 console.log(`Concurrency probe → ${BASE} (burst=${N})`);
 try {
   await scenarioSameVoter();
   await scenarioIdempotentRetry();
   await scenarioDistinctVoters();
+  await scenarioPasteViewOnce();
 } catch (e) {
   console.error(`\nprobe aborted: ${e.message}`);
   process.exit(2);

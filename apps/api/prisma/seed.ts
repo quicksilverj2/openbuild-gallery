@@ -15,7 +15,17 @@ async function main() {
       demoPath: '/clones/poll',
     },
   });
-  console.log('seeded clone: poll');
+  await prisma.clone.upsert({
+    where: { slug: 'paste' },
+    update: {},
+    create: {
+      slug: 'paste',
+      title: 'Paste',
+      summary: 'Create a view-limited, expiring paste. Concurrent reads never overserve.',
+      demoPath: '/clones/paste',
+    },
+  });
+  console.log('seeded clones: poll, paste');
 }
 
 main()

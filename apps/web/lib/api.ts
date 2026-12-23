@@ -19,6 +19,14 @@ export type Clone = {
 export type PollOption = { id: string; text: string; votes?: number };
 export type Tally = { total: number; options: Required<PollOption>[] };
 export type Poll = { id: string; question: string; options?: PollOption[]; tally?: Tally };
+export type Paste = {
+  id: string;
+  content?: string;
+  viewsAllowed: number;
+  viewsRemaining: number;
+  expiresAt: string | null;
+  createdAt: string;
+};
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
@@ -47,4 +55,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ optionId, voterId, idempotencyKey }),
     }),
+  createPaste: (slug: string, content: string, viewsAllowed: number, ttlSeconds?: number) =>
+    req<Paste>(`/clones/${slug}/pastes`, {
+      method: 'POST',
+      body: JSON.stringify({ content, viewsAllowed, ...(ttlSeconds ? { ttlSeconds } : {}) }),
+    }),
+  readPaste: (id: string) => req<Paste>(`/pastes/${id}`),
 };
